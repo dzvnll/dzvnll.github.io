@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="referrer" content="no-referrer">
+<title>Grab</title>
+<style>
+:root{color-scheme:light dark;--bg:#e9eef2;--fg:#0f1c2b;--box:#fff;--hi:#2457ff}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1c2b;--fg:#e9eef2;--box:#1b2c40;--hi:#7d9bff}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:16px;
+  padding:max(20px,env(safe-area-inset-top)) 20px max(20px,env(safe-area-inset-bottom));
+  background:var(--bg);color:var(--fg);font:17px/1.4 ui-rounded,-apple-system,system-ui,sans-serif}
+main{width:min(440px,calc(100vw - 40px));display:grid;gap:14px}
+input,button,a.btn{font:inherit;width:100%;padding:18px;border-radius:16px;border:2px solid transparent;text-align:center}
+input{background:var(--box);color:var(--fg);outline:0}
+input:focus{border-color:var(--hi)}
+button,a.btn{background:var(--hi);color:var(--bg);font-weight:700;text-decoration:none;display:block}
+video{width:100%;max-height:55dvh;border-radius:16px;background:#000}
+p{margin:0;text-align:center;min-height:1.4em}
+</style>
+</head>
+<body>
+<main>
+  <input id="link" type="url" placeholder="Paste X link" aria-label="X post link" autocomplete="off" autocorrect="off" autocapitalize="off">
+  <p id="msg" role="status"></p>
+  <div id="out" style="display:grid;gap:14px"></div>
+</main>
+<script>
+const link = document.getElementById('link');
+const msg = document.getElementById('msg');
+const out = document.getElementById('out');
+let run = 0;
+
+link.addEventListener('input', () => go(link.value));
+link.addEventListener('focus', () => link.select());
+
+async function go(text) {
+  const id = text.match(/(?:twitter|x)\.com\/\S*?status\/(\d+)/i)?.[1];
+  const mine = ++run;
+  out.replaceChildren();
+  msg.textContent = text && !id ? 'That isn’t an X post link.' : '';
+  if (!id) return;
+  link.blur();
+  msg.textContent = 'Finding video…';
+  try {
+    const res = await fetch('https://api.fxtwitter.com/2/status/' + id);
+    const data = await res.json();
+    if (mine !== run) return;
+    const videos = data.status?.media?.videos || [];
+    if (!videos.length) {
+      msg.textContent = 'No video found. The post may be private, deleted or image-only.';
+      return;
+    }
+    for (const [i, v] of videos.entries()) await add(v, `x-${id}-${i + 1}.mp4`, mine);
+    if (mine === run) msg.textContent = '';
+  } catch {
+    if (mine === run) msg.textContent = 'Lookup failed. Check your connection and paste again.';
+  }
+}
+
+async function add(v, name, mine) {
+  const best = (v.formats || [])
+    .filter(f => f.container === 'mp4' || /\.mp4/.test(f.url))
+    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+  const url = best?.url || v.url;
+
+  const player = document.createElement('video');
+  player.controls = true;
+  player.playsInline = true;
+  player.poster = v.thumbnail_url || '';
+  player.src = url;
+  out.append(player);
+  msg.textContent = 'Getting the file ready…';
+
+  try {
+    // Download first, so the share sheet opens straight from your tap (iOS requires that)
+    const res = await fetch(url, { referrerPolicy: 'no-referrer' });
+    if (!res.ok) throw 0;
+    const file = new File([await res.blob()], name, { type: 'video/mp4' });
+    if (mine !== run) return;
+    const download = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(file);
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    };
+    const btn = document.createElement('button');
+    btn.textContent = 'Save to Photos';
+    btn.onclick = async () => {
+      if (navigator.canShare?.({ files: [file] })) {
+        try { await navigator.share({ files: [file] }); }
+        catch (e) { if (e.name !== 'AbortError') msg.textContent = 'Couldn’t open the share sheet. Tap again.'; }
+      } else download();
+    };
+    out.append(btn);
+    download(); // starts automatically; the button is for saving to Photos
+  } catch {
+    if (mine !== run) return;
+    const a = document.createElement('a');
+    a.className = 'btn';
+    a.textContent = 'Open video';
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noreferrer';
+    out.append(a);
+  }
+}
+</script>
+</body>
+</html>
