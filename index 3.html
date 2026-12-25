@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Video Saver</title>
+<style>
+body{background:#1c1c1c;color:#cfcfcf;font:14px Verdana,Arial,sans-serif;margin:0;padding:12px}
+#page{max-width:560px;margin:0 auto;border:1px solid #555;background:#262626;padding:14px}
+h1{font:bold 22px Arial,sans-serif;margin:0 0 4px;color:#e8e8e8}
+hr{border:0;border-top:1px solid #555;margin:12px 0}
+p{margin:6px 0}
+small{color:#8a8a8a}
+button,input{font:14px Verdana,Arial,sans-serif;color:#e0e0e0}
+button{background:#3a3a3a;border:2px outset #777;padding:7px 12px;margin:2px 2px 2px 0;cursor:pointer}
+button:active,button.on{border-style:inset;background:#202020;color:#fff;font-weight:bold}
+input{background:#111;border:2px inset #666;padding:8px;width:100%;box-sizing:border-box;margin:4px 0 6px;font-size:16px}
+#msg{min-height:18px;color:#e6c566}
+video{width:100%;max-height:60vh;background:#000;border:1px solid #555;margin:8px 0 4px}
+a{color:#7db4ff}
+</style>
+</head>
+<body>
+<div id="page">
+  <h1>Video Saver</h1>
+  <small>Paste a link and the download starts by itself.</small>
+  <hr>
+  <p><b>Site:</b></p>
+  <div id="sites"></div>
+  <hr>
+  <p><b>Link:</b></p>
+  <input id="link" type="url" placeholder="Paste X link" autocomplete="off" autocorrect="off" autocapitalize="off">
+  <button id="go">Get video</button>
+  <p id="msg" role="status"></p>
+  <div id="out"></div>
+</div>
+
+<script>
+const SERVER = 'https://grabserver-production.up.railway.app'; // your download server
+
+const SITES = {
+  x:         { name: 'X',         host: /(^|\.)(x|twitter)\.com$/ },
+  youtube:   { name: 'YouTube',   host: /(^|\.)(youtube\.com|youtu\.be)$/ },
+  instagram: { name: 'Instagram', host: /(^|\.)(instagram\.com|instagr\.am)$/ },
+  reddit:    { name: 'Reddit',    host: /(^|\.)(reddit\.com|redd\.it)$/ },
+  tiktok:    { name: 'TikTok',    host: /(^|\.)tiktok\.com$/ },
+};
+
+const $ = id => document.getElementById(id);
+const link = $('link'), msg = $('msg'), out = $('out');
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+let run = 0, cur = 'x';
+
+/* ---------- site buttons ---------- */
+for (const [id, s] of Object.entries(SITES)) {
+  const b = document.createElement('button');
+  b.dataset.id = id;
+  b.textContent = s.name;
+  b.onclick = () => setSite(id);
+  $('sites').append(b);
+}
+
+function setSite(id, clear = true) {
+  cur = id;
+  store.set('site', id);
+  link.placeholder = 'Paste ' + SITES[id].name + ' link';
+  for (const b of document.querySelectorAll('#sites button')) b.classList.toggle('on', b.dataset.id === id);
+  if (clear) { run++; out.replaceChildren(); msg.textContent = ''; }
+}
+
+function detect(text) {
+  try {
+    const h = new URL(text).hostname.toLowerCase();
+    for (const [id, s] of Object.entries(SITES)) if (s.host.test(h)) return id;
+  } catch {}
+  return null;
+}
+
+/* ---------- paste → download ---------- */
+link.addEventListener('input', () => go(link.value));
+link.addEventListener('keydown', e => { if (e.key === 'Enter') go(link.value); });
+link.addEventListener('focus', () => link.select());
+$('go').onclick = () => go(link.value);
+
+async function go(text) {
+  const mine = ++run;
+  out.replaceChildren();
+  msg.textContent = '';
+  text = text.trim();
+  if (!text) return;
+  const found = detect(text);
+  if (!found) { msg.textContent = 'That doesn’t look like a link from one of the sites above.'; return; }
+  if (found !== cur) setSite(found, false); // a link from another site selects that site
+  msg.textContent = 'Finding video…';
+  try {
+    if (cur === 'x') await viaX(text, mine);
+    else await viaServer(text, mine);
+  } catch (e) {
+    if (mine === run) msg.textContent = e.message || 'Something went wrong. Paste the link again.';
+  }
+}
+
+async function viaX(text, mine) {
+  const id = text.match(/status\/(\d+)/i)?.[1];
+  if (!id) throw new Error('That isn’t an X post link.');
+  const res = await fetch('https://api.fxtwitter.com/2/status/' + id);
+  const data = await res.json();
+  if (mine !== run) return;
+  const videos = data.status?.media?.videos || [];
+  if (!videos.length) throw new Error('No video found. The post may be private, deleted or image-only.');
+  for (const [i, v] of videos.entries()) {
+    const best = (v.formats || [])
+      .filter(f => f.container === 'mp4' || /\.mp4/.test(f.url))
+      .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+    const url = best?.url || v.url;
+    msg.textContent = 'Getting the file ready…';
+    try {
+      const r = await fetch(url, { referrerPolicy: 'no-referrer' });
+      if (!r.ok) throw 0;
+      const file = new File([await r.blob()], `x-${id}-${i + 1}.mp4`, { type: 'video/mp4' });
+      if (mine !== run) return;
+      show(file, v.thumbnail_url);
+    } catch {
+      if (mine !== run) return;
+      const a = document.createElement('a');
+      a.textContent = 'Open video';
+      a.href = url; a.target = '_blank'; a.rel = 'noreferrer';
+      const p = document.createElement('p');
+      p.append(a);
+      out.append(p);
+    }
+  }
+  if (mine === run) msg.textContent = '';
+}
+
+async function viaServer(text, mine) {
+  msg.textContent = 'Getting the video… this can take a minute.';
+  let res;
+  try { res = await fetch(SERVER + '/api/download?url=' + encodeURIComponent(text)); }
+  catch { throw new Error('Couldn’t reach the server. Try again in a minute.'); }
+  if (!res.ok) {
+    let m = 'The server couldn’t get that video.';
+    try { m = (await res.json()).error || m; } catch {}
+    throw new Error(m);
+  }
+  const file = new File([await res.blob()], `${cur}-${Date.now()}.mp4`, { type: 'video/mp4' });
+  if (mine !== run) return;
+  msg.textContent = '';
+  show(file);
+}
+
+function show(file, poster) {
+  const player = document.createElement('video');
+  player.controls = true;
+  player.playsInline = true;
+  if (poster) player.poster = poster;
+  player.src = URL.createObjectURL(file);
+
+  const download = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  };
+  const btn = document.createElement('button');
+  btn.textContent = 'Save to Photos';
+  btn.onclick = async () => {
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); }
+      catch (e) { if (e.name !== 'AbortError') msg.textContent = 'Couldn’t open the share sheet. Tap again.'; }
+    } else download();
+  };
+  out.append(player, btn);
+  download(); // starts automatically; the button is for saving to Photos
+}
+
+setSite(SITES[store.get('site')] ? store.get('site') : 'x', false);
+</script>
+</body>
+</html>
