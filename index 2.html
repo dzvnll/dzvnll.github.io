@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0b141d">
+<title>Grab</title>
+<style>
+:root{--bg:#0b141d;--box:#16222e;--fg:#e7edf3;--hi:#1d9bf0;--on:#fff;--ring:#1d9bf0}
+*{box-sizing:border-box}
+html{background-color:var(--box)}
+body{margin:0;min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:16px;
+  padding:max(70px,env(safe-area-inset-top)) 20px max(20px,env(safe-area-inset-bottom));
+  background:var(--bg);color:var(--fg);font:17px/1.4 ui-rounded,-apple-system,system-ui,sans-serif;
+  transition:background .3s,color .3s}
+main{width:min(440px,calc(100vw - 40px));display:grid;gap:14px}
+input,button,a.btn{font:inherit;width:100%;padding:18px;border-radius:16px;border:2px solid transparent;text-align:center}
+input{background:var(--box);color:var(--fg);outline:0}
+input:focus{border-color:var(--ring)}
+#out button,#out a.btn{background:var(--hi);color:var(--on);font-weight:700;text-decoration:none;display:block}
+video{width:100%;max-height:55dvh;border-radius:16px;background:#000}
+p{margin:0;text-align:center;min-height:1.4em}
+
+#pick{position:fixed;top:max(14px,env(safe-area-inset-top));right:16px;width:auto;padding:10px 16px;
+  display:flex;align-items:center;gap:8px;background:var(--box);color:var(--fg);font-weight:700;border-radius:999px}
+.dot{width:14px;height:14px;border-radius:50%;background:var(--hi);flex:none}
+
+dialog{border:0;border-radius:22px;padding:20px;width:min(380px,calc(100vw - 32px));background:var(--box);color:var(--fg)}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+h2{margin:0 0 14px;font-size:20px;text-align:center}
+#sites{display:grid;gap:10px;margin-bottom:16px}
+.opt{display:flex;align-items:center;gap:12px;background:transparent;color:var(--fg);font-weight:700;text-align:left;
+  border:2px solid rgba(128,128,128,.35);padding:14px 16px}
+.opt .dot{width:22px;height:22px}
+.opt[aria-checked=true]{border-color:var(--ring)}
+.opt[aria-checked=true]::after{content:"✓";margin-left:auto}
+label{display:grid;gap:6px;font-size:14px;opacity:.9;margin-bottom:14px}
+dialog input{padding:14px;font-size:16px;border:2px solid rgba(128,128,128,.35);background:transparent;text-align:left}
+#close{background:var(--hi);color:var(--on);font-weight:700}
+</style>
+</head>
+<body>
+<button id="pick" aria-label="Change site"><span class="dot"></span><span id="pickName">X</span></button>
+
+<main>
+  <input id="link" type="url" placeholder="Paste X link" aria-label="Video link" autocomplete="off" autocorrect="off" autocapitalize="off">
+  <p id="msg" role="status"></p>
+  <div id="out" style="display:grid;gap:14px"></div>
+</main>
+
+<dialog id="dlg">
+  <h2>Download from</h2>
+  <div id="sites" role="radiogroup"></div>
+  <label>Server for YouTube, Instagram, Reddit &amp; TikTok
+    <input id="api" type="url" placeholder="https://your-app.up.railway.app" autocomplete="off" autocapitalize="off">
+  </label>
+  <button id="close">Done</button>
+</dialog>
+
+<script>
+const SITES = {
+  x: { name: 'X', host: /(^|\.)(x|twitter)\.com$/,
+       bg: '#0b141d', box: '#16222e', fg: '#e7edf3', hi: '#1d9bf0', on: '#fff', ring: '#1d9bf0', scheme: 'dark' },
+  youtube: { name: 'YouTube', host: /(^|\.)(youtube\.com|youtu\.be)$/,
+       bg: '#0f0f0f', box: '#272727', fg: '#fff', hi: '#ff0033', on: '#fff', ring: '#ff0033', scheme: 'dark' },
+  instagram: { name: 'Instagram', host: /(^|\.)(instagram\.com|instagr\.am)$/,
+       bg: 'linear-gradient(160deg,#833ab4,#fd1d1d 55%,#fcb045)', box: '#fff', fg: '#262626',
+       hi: 'linear-gradient(90deg,#f09433,#dc2743,#bc1888)', on: '#fff', ring: '#dc2743', scheme: 'light' },
+  reddit: { name: 'Reddit', host: /(^|\.)(reddit\.com|redd\.it)$/,
+       bg: '#0b1416', box: '#1a282d', fg: '#f2f5f6', hi: '#ff4500', on: '#fff', ring: '#ff4500', scheme: 'dark' },
+  tiktok: { name: 'TikTok', host: /(^|\.)tiktok\.com$/,
+       bg: '#010101', box: '#1c1c1e', fg: '#fff', hi: '#fe2c55', on: '#fff', ring: '#25f4ee', scheme: 'dark' },
+};
+
+const $ = id => document.getElementById(id);
+const link = $('link'), msg = $('msg'), out = $('out'), dlg = $('dlg'), api = $('api');
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+let run = 0, cur = 'x';
+
+/* ---------- site picker & themes ---------- */
+function setSite(id, clear = true) {
+  cur = id;
+  const s = SITES[id], r = document.documentElement.style;
+  for (const k of ['bg', 'box', 'fg', 'hi', 'on', 'ring']) r.setProperty('--' + k, s[k]);
+  r.colorScheme = s.scheme;
+  document.querySelector('meta[name=theme-color]').content = s.ring;
+  link.placeholder = 'Paste ' + s.name + ' link';
+  $('pickName').textContent = s.name;
+  store.set('site', id);
+  for (const b of document.querySelectorAll('.opt')) b.setAttribute('aria-checked', b.dataset.id === id);
+  if (clear) { run++; out.replaceChildren(); msg.textContent = ''; }
+}
+
+for (const [id, s] of Object.entries(SITES)) {
+  const b = document.createElement('button');
+  b.className = 'opt';
+  b.dataset.id = id;
+  b.setAttribute('role', 'radio');
+  b.innerHTML = '<span class="dot"></span><span></span>';
+  b.lastChild.textContent = s.name;
+  b.firstChild.style.background = s.hi;
+  b.onclick = () => { setSite(id); dlg.close(); };
+  $('sites').append(b);
+}
+$('pick').onclick = () => dlg.showModal();
+$('close').onclick = () => dlg.close();
+dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+api.value = store.get('api') || '';
+api.addEventListener('input', () => store.set('api', api.value.trim()));
+
+function detect(text) {
+  try {
+    const h = new URL(text).hostname.toLowerCase();
+    for (const [id, s] of Object.entries(SITES)) if (s.host.test(h)) return id;
+  } catch {}
+  return null;
+}
+
+/* ---------- paste → download ---------- */
+link.addEventListener('input', () => go(link.value));
+link.addEventListener('focus', () => link.select());
+
+async function go(text) {
+  const mine = ++run;
+  out.replaceChildren();
+  msg.textContent = '';
+  text = text.trim();
+  if (!text) return;
+  const found = detect(text);
+  if (!found) { msg.textContent = 'That doesn’t look like a ' + SITES[cur].name + ' link.'; return; }
+  if (found !== cur) setSite(found, false); // a link from another site switches the look automatically
+  link.blur();
+  msg.textContent = 'Finding video…';
+  try {
+    if (cur === 'x') await viaX(text, mine);
+    else await viaServer(text, mine);
+  } catch (e) {
+    if (mine === run) msg.textContent = e.message || 'Something went wrong. Paste the link again.';
+  }
+}
+
+async function viaX(text, mine) {
+  const id = text.match(/status\/(\d+)/i)?.[1];
+  if (!id) throw new Error('That isn’t an X post link.');
+  const res = await fetch('https://api.fxtwitter.com/2/status/' + id);
+  const data = await res.json();
+  if (mine !== run) return;
+  const videos = data.status?.media?.videos || [];
+  if (!videos.length) throw new Error('No video found. The post may be private, deleted or image-only.');
+  for (const [i, v] of videos.entries()) {
+    const best = (v.formats || [])
+      .filter(f => f.container === 'mp4' || /\.mp4/.test(f.url))
+      .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+    const url = best?.url || v.url;
+    msg.textContent = 'Getting the file ready…';
+    try {
+      const r = await fetch(url, { referrerPolicy: 'no-referrer' });
+      if (!r.ok) throw 0;
+      const file = new File([await r.blob()], `x-${id}-${i + 1}.mp4`, { type: 'video/mp4' });
+      if (mine !== run) return;
+      show(file, v.thumbnail_url);
+    } catch {
+      if (mine !== run) return;
+      const a = document.createElement('a');
+      a.className = 'btn';
+      a.textContent = 'Open video';
+      a.href = url; a.target = '_blank'; a.rel = 'noreferrer';
+      out.append(a);
+    }
+  }
+  if (mine === run) msg.textContent = '';
+}
+
+async function viaServer(text, mine) {
+  const base = (store.get('api') || '').trim().replace(/\/+$/, '');
+  if (!base) { dlg.showModal(); throw new Error('Add your server address first.'); }
+  msg.textContent = 'Getting the video… this can take a minute.';
+  let res;
+  try { res = await fetch(base + '/api/download?url=' + encodeURIComponent(text)); }
+  catch { throw new Error('Couldn’t reach your server. Check the address in the site picker.'); }
+  if (!res.ok) {
+    let m = 'The server couldn’t get that video.';
+    try { m = (await res.json()).error || m; } catch {}
+    throw new Error(m);
+  }
+  const file = new File([await res.blob()], `${cur}-${Date.now()}.mp4`, { type: 'video/mp4' });
+  if (mine !== run) return;
+  msg.textContent = '';
+  show(file);
+}
+
+function show(file, poster) {
+  const player = document.createElement('video');
+  player.controls = true;
+  player.playsInline = true;
+  if (poster) player.poster = poster;
+  player.src = URL.createObjectURL(file);
+
+  const download = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  };
+  const btn = document.createElement('button');
+  btn.textContent = 'Save to Photos';
+  btn.onclick = async () => {
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); }
+      catch (e) { if (e.name !== 'AbortError') msg.textContent = 'Couldn’t open the share sheet. Tap again.'; }
+    } else download();
+  };
+  out.append(player, btn);
+  download(); // starts automatically; the button is for saving to Photos
+}
+
+setSite(SITES[store.get('site')] ? store.get('site') : 'x');
+</script>
+</body>
+</html>
